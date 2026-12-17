@@ -36,12 +36,12 @@ interface ManagedUser {
 }
 
 const toManagedUser = (user: ManagedAdminUser): ManagedUser => ({
-  id: user.id, name: user.name, email: user.email, role: user.role === 'ADMIN' ? 'Admin' : user.role,
+  id: user.id, name: user.name, email: user.email, role: user.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin',
   phone: user.phone, status: user.status === 'ACTIVE' ? 'Active' : 'Inactive', lastLogin: user.lastLogin, avatarUrl: user.avatarUrl,
 });
 
 export const SettingsPage: React.FC = () => {
-  const { settings, showToast, currentUser, signOut } = useSecurity();
+  const { settings, updateSettings, showToast, currentUser, signOut } = useSecurity();
   const navigate = useNavigate();
   const { tab } = useParams<{ tab?: string }>();
   const [activeTab, setActiveTab] = useState<SettingsTab>(currentUser.role === 'SUPER_ADMIN' ? 'users' : 'account');
@@ -65,8 +65,11 @@ export const SettingsPage: React.FC = () => {
   // Notifications
   const [lostAlert, setLostAlert] = useState(settings.notifications.lostAssetAlert);
   const [ownerMismatch, setOwnerMismatch] = useState(settings.notifications.ownerMismatch);
-  const [inAppChannel, setInAppChannel] = useState(settings.notifications.channels.inApp);
-  const [emailChannel, setEmailChannel] = useState(settings.notifications.channels.email);
+
+  useEffect(() => {
+    setLostAlert(settings.notifications.lostAssetAlert);
+    setOwnerMismatch(settings.notifications.ownerMismatch);
+  }, [settings.notifications.lostAssetAlert, settings.notifications.ownerMismatch]);
 
   const navItems = [
     { id: 'account', label: 'Account', desc: 'Officer credentials and personal record', icon: User },
@@ -102,10 +105,15 @@ export const SettingsPage: React.FC = () => {
   const createUser = async (event: React.FormEvent) => {
     event.preventDefault();
     const [firstName, ...lastParts] = newUserName.trim().split(/\s+/);
+    if (!firstName) {
+      showToast({ type: 'warning', title: 'Full name required', message: 'Enter the administrator’s full name.' });
+      return;
+    }
     try {
       const created = await adminUserService.create({ firstName, lastName: lastParts.join(' '), email: newUserEmail, phone: newUserPhone, password: newUserPassword });
       setManagedUsers((users) => [toManagedUser(created), ...users]);
       setNewUserName(''); setNewUserEmail(''); setNewUserPhone(''); setNewUserPassword('');
+      setShowInitialPassword(false);
       setShowCreateAdmin(false);
       showToast({ type: 'success', title: 'Administrator created', message: `${created.email} can now sign in with the password you set.` });
     } catch (error) { showToast({ type: 'error', title: 'Could not create administrator', message: (error as { message?: string }).message || 'Check the details and try again.' }); }
@@ -131,7 +139,7 @@ export const SettingsPage: React.FC = () => {
       {/* Title */}
       <div className="settings-page-heading">
         <span><SettingsIcon size={25} /></span><div><h1>{activeTab === 'users' && currentUser.role === 'SUPER_ADMIN' ? 'Super Admin Console' : 'Settings'}</h1>
-        <p>{activeTab === 'users' && currentUser.role === 'SUPER_ADMIN' ? 'Create and manage administrator access across the campus system.' : 'Manage account access, notifications and users.'}</p></div>
+        <p>{activeTab === 'users' && currentUser.role === 'SUPER_ADMIN' ? 'Create and manage administrator access across the campus system.' : currentUser.role === 'SUPER_ADMIN' ? 'Manage account access, notifications, and administrator accounts.' : 'Manage your account details, password, and notification preferences.'}</p></div>
       </div>
 
       {/* 2-Column Layout */}
@@ -237,7 +245,11 @@ export const SettingsPage: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={lostAlert}
-                    onChange={(e) => setLostAlert(e.target.checked)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setLostAlert(next);
+                      void updateSettings({ notifications: { ...settings.notifications, lostAssetAlert: next } });
+                    }}
                     style={{ width: '18px', height: '18px', accentColor: '#2563eb' }}
                   />
                 </label>
@@ -250,7 +262,11 @@ export const SettingsPage: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={ownerMismatch}
-                    onChange={(e) => setOwnerMismatch(e.target.checked)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setOwnerMismatch(next);
+                      void updateSettings({ notifications: { ...settings.notifications, ownerMismatch: next } });
+                    }}
                     style={{ width: '18px', height: '18px', accentColor: '#2563eb' }}
                   />
                 </label>
@@ -263,7 +279,7 @@ export const SettingsPage: React.FC = () => {
               <h2 style={{ fontSize: '1rem', marginBottom: '.3rem' }}>Signed-in account</h2>
               <p style={{ color: 'var(--text-muted)', fontSize: '.8rem', marginBottom: '1rem' }}>Manage your own account details and credentials.</p>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '.8rem' }}>
-                {[['Name', `${currentUser.firstName} ${currentUser.lastName}`], ['Email', currentUser.email], ['Role', currentUser.role === 'SUPER_ADMIN' ? 'Super Admin' : currentUser.position], ['Department', currentUser.department], ['Account status', currentUser.status], ['Member since', new Date(currentUser.joinedAt).toLocaleDateString()]].map(([label, value]) => <div key={label} style={{ padding: '.85rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}><small style={{ display: 'block', color: 'var(--text-muted)', marginBottom: '.25rem' }}>{label}</small><strong style={{ fontSize: '.85rem' }}>{value || '—'}</strong></div>)}
+                {[['Name', `${currentUser.firstName} ${currentUser.lastName}`], ['Email', currentUser.email], ['Role', currentUser.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Administrator'], ['Department', currentUser.department], ['Account status', currentUser.status], ['Member since', currentUser.joinedAt ? new Date(currentUser.joinedAt).toLocaleDateString() : '—']].map(([label, value]) => <div key={label} style={{ padding: '.85rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}><small style={{ display: 'block', color: 'var(--text-muted)', marginBottom: '.25rem' }}>{label}</small><strong style={{ fontSize: '.85rem' }}>{value || '—'}</strong></div>)}
               </div>
               <div style={{ display: 'flex', gap: '.6rem', flexWrap: 'wrap', marginTop: '1rem' }}>
                 <button type="button" className="soc-btn soc-btn-primary" onClick={() => navigate('/profile')}>Edit profile</button>

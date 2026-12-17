@@ -9,14 +9,16 @@ import { useSecurity } from '../../context/SecurityContext';
 
 export const AssetListPage: React.FC = () => {
   const navigate = useNavigate();
-  const { currentUser } = useSecurity();
+  const { currentUser, showToast } = useSecurity();
   const [assets, setAssets] = useState<Asset[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
 
   useEffect(() => {
-    assetService.getAll().then(setAssets);
+    assetService.getAll().then(setAssets).catch((error: { message?: string }) => {
+      showToast({ type: 'error', title: 'Could not load assets', message: error.message || 'Try refreshing the page.' });
+    });
   }, []);
 
   const filteredAssets = assets.filter((a) => {

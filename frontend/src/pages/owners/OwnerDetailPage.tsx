@@ -14,25 +14,50 @@ export const OwnerDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useSecurity();
   const [owner, setOwner] = useState<Owner | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [ownerAssets, setOwnerAssets] = useState<Asset[]>([]);
   const [isStolenModalOpen, setIsStolenModalOpen] = useState(false);
   const [selectedAssetForStolen, setSelectedAssetForStolen] = useState<Asset | null>(null);
 
   useEffect(() => {
-    if (id) {
-      ownerService.getById(id).then((found) => {
+    if (!id) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setLoadError('');
+    ownerService.getById(id)
+      .then((found) => {
         setOwner(found);
         if (found) {
-          assetService.getAll().then((all) => {
+          return assetService.getAll().then((all) => {
             setOwnerAssets(all.filter((a) => a.ownerName === found.fullName || a.ownerMatric === found.universityId));
           });
         }
-      });
-    }
+      })
+      .catch((error: { message?: string }) => setLoadError(error.message || 'Unable to load owner profile.'))
+      .finally(() => setLoading(false));
   }, [id]);
 
-  if (!owner) {
+  if (loading) {
     return <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>Loading carrier profile...</div>;
+  }
+
+  if (!owner) {
+    return (
+      <div className="soc-card" style={{ maxWidth: '520px', margin: '3rem auto', textAlign: 'center', padding: '2rem' }}>
+        <h2 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '0.5rem' }}>
+          {loadError ? 'Could not load owner' : 'Owner not found'}
+        </h2>
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '1.25rem' }}>
+          {loadError || 'No matching owner record was found.'}
+        </p>
+        <button type="button" onClick={() => navigate('/owners')} className="soc-btn soc-btn-primary">
+          <ArrowLeft size={16} /> Back to Directory
+        </button>
+      </div>
+    );
   }
 
   const handleConfirmStolen = async () => {
@@ -46,6 +71,12 @@ export const OwnerDetailPage: React.FC = () => {
         type: 'error',
         title: 'Security Alert Active',
         message: `${selectedAssetForStolen.name} (${selectedAssetForStolen.id}) is now flagged as STOLEN across all gates.`,
+      });
+    } catch (error) {
+      showToast({
+        type: 'error',
+        title: 'Could not update asset',
+        message: (error as { message?: string }).message || 'Unable to flag asset as stolen.',
       });
     } finally {
       setIsStolenModalOpen(false);
@@ -97,7 +128,7 @@ export const OwnerDetailPage: React.FC = () => {
               fontSize: '1.35rem',
             }}
           >
-            {owner.avatarUrl ? <AuthenticatedImage src={owner.avatarUrl} alt={`${owner.fullName} profile`} style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} /> : owner.fullName.split(' ').map((n) => n[0]).join('')}
+            {owner.avatarUrl ? <AuthenticatedImage src={owner.avatarUrl} alt={`${owner.fullName} profile`} style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} /> : owner.fullName.trim().split(/\s+/).filter(Boolean).map((n) => n[0]).slice(0, 2).join('').toUpperCase()}
           </div>
 
           <div>
@@ -129,10 +160,10 @@ export const OwnerDetailPage: React.FC = () => {
         {/* Contact info badges */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Phone size={14} color="#22d3ee" /> {owner.phone}
+            <Phone size={14} color="#22d3ee" /> {owner.phone || 'Not provided'}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Mail size={14} color="#3b82f6" /> {owner.email}
+            <Mail size={14} color="#3b82f6" /> {owner.email || 'Not provided'}
           </div>
         </div>
       </div>

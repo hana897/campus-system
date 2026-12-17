@@ -1,26 +1,29 @@
-# Smart Campus Security & Asset Verification System — React SOC Frontend
+# Campus PC Registration & Exit Verification System — React Frontend
 
-An enterprise-grade **Security Operations Center (SOC)** web application designed for university campus physical asset tracking, gate exit verification, theft prevention, security audits, and real-time checkpoint monitoring.
+A React + TypeScript web application for university campus physical asset registration, QR code verification, owner directory management, incident logging, and executive reporting.
 
 ---
 
-## 🚀 Quick Start Guide
+## Quick Start Guide
 
 ### 1. Prerequisites
-- **Node.js**: v18.0.0 or later (Download from [nodejs.org](https://nodejs.org/))
-- **npm** or **yarn** / **pnpm**
+- **Node.js**: v18.0.0 or later
+- **npm**
 
-### 2. Installation
+### 2. Installation & Configuration
 ```bash
 cd frontend
+cp .env.example .env
 npm install
 ```
+
+Set `VITE_API_BASE_URL` in `frontend/.env` to point at your running Django backend (defaults to `http://127.0.0.1:8000/api`).
 
 ### 3. Development Server
 ```bash
 npm run dev
 ```
-The application will launch at `http://localhost:3000`.
+The application launches at `http://localhost:3000`.
 
 ### 4. Production Build
 ```bash
@@ -30,65 +33,63 @@ npm run preview
 
 ---
 
-## 🛠️ Architecture & Directory Structure
+## Implemented Roles & Access
+
+- **Super Admin (`SUPER_ADMIN`)**: Full access to all workspace screens plus the **User Management** console (`/settings/users`) for creating, activating, and disabling Administrator accounts.
+- **Admin (`ADMIN`)**: Access to Dashboard, Assets, Owners, Verification Terminal, Verification History, Incidents, Reports, Settings, and Profile.
+
+---
+
+## Architecture & Directory Structure
 
 ```text
 src/
-├── api/                 # Axios HTTP client with request/response interceptors
-├── assets/              # Icons, badges, static assets
-├── components/          # Reusable UI component library
-│   ├── common/          # StatusBadge, Toast, Modal, Skeletons, ConfirmDialog
-│   ├── dashboard/       # SecurityScore, LiveGateMonitor, LiveActivityStream, GateStatusList
-│   ├── layout/          # NavigationRail, TopSecurityBar, CommandPalette, NotificationDrawer
-│   └── verification/    # ScannerTerminal, ManualLookup, InspectionModal, ExitPassModal
-├── constants/           # Campus gates, statuses, Ethiopian university departments, shortcuts
-├── context/             # SecurityContext (auth, active gate, theme, alerts, live event bus)
-├── pages/               # Full operational screens
-│   ├── auth/            # Security Terminal Login (/login)
-│   ├── dashboard/       # Central Command Center (/dashboard)
-│   ├── assets/          # Asset Registry, Details, and Registration (/assets)
-│   ├── owners/          # Student & Staff Directory & Profiles (/owners)
-│   ├── verification/    # Gate Verification Terminal & History Timeline (/verification)
-│   ├── incidents/       # Security Incident Management Center (/incidents)
-│   ├── reports/         # Executive Analytics & Gate Traffic Reports (/reports)
-│   ├── profile/         # Officer Identity & Duty Status (/profile)
-│   └── settings/        # 7-Tab Security Terminal & System Settings (/settings)
+├── api/                 # Axios HTTP client with auth token and uniform error handling
+├── components/          # Reusable UI components
+│   ├── common/          # AuthenticatedImage, ConfirmDialog, EmptyState, Skeleton, StatusBadge, Toast
+│   └── layout/          # AppShell, NavigationRail, TopSecurityBar, CommandPalette, NotificationDrawer
+├── constants/           # Default officer/settings configuration and asset status helpers
+├── context/             # SecurityContext (auth session, theme, notifications polling, alerts, toasts)
+├── pages/               # Application screens
+│   ├── auth/            # Sign-in page (/login)
+│   ├── dashboard/       # Overview metrics and recent verifications (/dashboard)
+│   ├── assets/          # Asset list, detail + QR download, and registration (/assets, /assets/new, /assets/:id)
+│   ├── owners/          # Owner directory and profile (/owners, /owners/:id)
+│   ├── verification/    # QR scanner & code verification terminal and history (/verification, /verification/history)
+│   ├── incidents/       # Security incident tracking (/incidents)
+│   ├── reports/         # Campus KPI snapshot and CSV/PDF exports (/reports)
+│   ├── profile/         # Personal info, role permissions, and avatar upload (/profile)
+│   └── settings/        # Account, password change, notification preferences, and Super Admin user management (/settings)
 ├── routes/              # Protected React Router v6 configuration
-├── services/            # Isolated API service layer (mock-first, Django-ready)
-├── styles/              # CSS variables design system (theme.css, index.css)
-└── types/               # Comprehensive TypeScript interfaces & domain models
+├── services/            # REST API service layer consuming Django endpoints
+├── styles/              # Design tokens and layout styles (theme.css, index.css)
+├── types/               # TypeScript domain interfaces
+└── utils/               # Zod schemas and QR asset-code parser
 ```
 
 ---
 
-## 🔌 Django REST Framework Backend Integration
+## Django Backend Integration
 
-All API interactions are isolated in `src/services/` and consume `src/api/client.ts`. To link this frontend to your active Django backend:
+All API calls are isolated in `src/services/` and routed through `src/api/client.ts`:
 
-1. Copy `.env.example` to `.env`:
-   ```bash
-   VITE_API_BASE_URL=http://127.0.0.1:8000/api
-   ```
-2. The services match your Django apps:
-   - `authService.ts` ➔ `/api/auth/login/`
-   - `assetService.ts` ➔ `/api/assets/`
-   - `ownerService.ts` ➔ `/api/owners/`
-   - `verificationService.ts` ➔ `/api/verification/verify/` & `/api/verification/history/`
-   - `incidentService.ts` ➔ `/api/incidents/`
-   - `reportService.ts` ➔ `/api/reports/`
-   - `profileService.ts` ➔ `/api/profile/`
-   - `settingsService.ts` ➔ `/api/settings/`
+- `authService.ts` -> `/api/auth/login/`, `/api/auth/me/`, `/api/auth/change-password/`
+- `adminUserService.ts` -> `/api/users/` (Super Admin only)
+- `assetService.ts` -> `/api/assets/`
+- `ownerService.ts` -> `/api/owners/`
+- `verificationService.ts` -> `/api/verification/verify/`, `/api/verification/history/`, `/api/exit-passes/`
+- `incidentService.ts` -> `/api/incidents/`
+- `reportService.ts` -> `/api/reports/overview/`, `/api/reports/export/<format>/`
+- `profileService.ts` -> `/api/profile/`
+- `settingsService.ts` -> `/api/settings/`
+- `notificationService.ts` -> `/api/notifications/`
+- `lookupService.ts` -> `/api/lookups/`
 
 ---
 
-## 🎨 Visual Identity & Key Features
+## Key Features
 
-- **Dark SOC Aesthetic**: `#070a0f` deep obsidian canvas with `#111823` command surfaces.
-- **Light Slate Alternative**: Instant one-click toggle persisted in `localStorage`.
-- **Keyboard Shortcuts**:
-  - `Ctrl + K` / `Cmd + K`: Instant Command Search Palette
-  - `F2`: Instant Gate Verification Terminal shortcut
-  - `Esc`: Close open drawers & modals
-- **Live Gate Monitor**: Real-time simulated radar sweep, gate count telemetry, and animated event stream.
-- **Incident Urgency Treatment**: Pulsing crimson alert mode when a flagged or stolen asset is scanned.
-- **Exit Pass Generator**: Generates verifiable digital gate passes (`GP-2026-XXXX`) with printable clearance slips.
+- **Light & Dark Themes**: Instant theme toggle synced to user settings.
+- **Keyboard Shortcuts**: `Ctrl + K` / `Cmd + K` opens the Command Search Palette; `Esc` closes open drawers and modals.
+- **QR & Serial Verification**: Supports camera QR scanning (`html5-qrcode`) and manual asset code / serial lookup.
+- **Role-Tailored Notifications**: The notification drawer displays role-specific updates tailored to Super Admin or Admin responsibilities, polled every 10 seconds while signed in.

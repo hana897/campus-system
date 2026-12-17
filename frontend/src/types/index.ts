@@ -64,7 +64,7 @@ export interface OfficerProfile {
   lastName: string;
   username: string;
   email: string;
-  role?: 'SUPER_ADMIN' | 'ADMIN' | 'SECURITY' | 'MANAGER';
+  role?: 'SUPER_ADMIN' | 'ADMIN';
   phone: string;
   department: string;
   position: string;

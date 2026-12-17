@@ -10,6 +10,7 @@ export const NotificationDrawer: React.FC = () => {
     setIsNotificationDrawerOpen,
     notifications,
     markNotificationRead,
+    currentUser,
   } = useSecurity();
 
   if (!isNotificationDrawerOpen) return null;
@@ -55,7 +56,11 @@ export const NotificationDrawer: React.FC = () => {
         >
           <div>
             <h3 style={{ fontSize: '1.05rem', fontWeight: 700 }}>Security Alert Center</h3>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>System-wide updates and security events</p>
+            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              {currentUser.role === 'SUPER_ADMIN'
+                ? 'Super Admin oversight, escalations & audit updates'
+                : 'Admin checkpoint operations & asset alerts'}
+            </p>
           </div>
           <button onClick={() => setIsNotificationDrawerOpen(false)} style={{ color: 'var(--text-muted)' }}>
             <X size={20} />

@@ -4,7 +4,10 @@ import type { Location } from 'react-router-dom';
 import { Box, Eye, EyeOff, LockKeyhole, LogIn, QrCode, Shield, ShieldCheck, Mail } from 'lucide-react';
 import { authService } from '../../services/authService';
 import { useSecurity } from '../../context/SecurityContext';
-import { emailSchema, passwordSchema } from '../../utils/validation';
+import { z } from 'zod';
+import { emailSchema } from '../../utils/validation';
+
+const loginPasswordSchema = z.string().min(1, 'Password is required.');
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -21,7 +24,7 @@ export const LoginPage: React.FC = () => {
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const emailValidation = emailSchema.safeParse(email);
-    const passwordValidation = passwordSchema.safeParse(password);
+    const passwordValidation = loginPasswordSchema.safeParse(password);
 
     setEmailError(emailValidation.success ? '' : emailValidation.error.issues[0].message);
     setPasswordError(passwordValidation.success ? '' : passwordValidation.error.issues[0].message);

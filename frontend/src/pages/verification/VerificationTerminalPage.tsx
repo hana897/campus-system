@@ -53,8 +53,9 @@ export const VerificationTerminalPage: React.FC = () => {
         showToast({ type: 'warning', title: `Asset exists · ${result.asset.status.replace('_', ' ')}`, message: `${result.asset.name} is registered but flagged for review.` });
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Security service did not respond. Check terminal connection.';
-      if (message.toLowerCase().includes('asset not found')) {
+      const apiErr = err as { message?: string; status?: number };
+      const message = apiErr?.message || (err instanceof Error ? err.message : 'Security service did not respond. Check terminal connection.');
+      if (apiErr?.status === 404 || message.toLowerCase().includes('not found')) {
         setVerificationResult('not-found');
         setNotFoundCode(normalizedCode.trim());
         showToast({ type: 'error', title: 'Asset not registered', message: `No campus asset matches ${normalizedCode.trim()}.` });
@@ -143,7 +144,7 @@ export const VerificationTerminalPage: React.FC = () => {
 
         <section className="soc-card verification-result-card" aria-live="polite">
           {selectedAsset ? <>
-            <div className="verification-status-banner is-authorized"><span className="verification-status-symbol"><Check size={24} /></span><div><h2>ASSET EXISTS</h2><p>This asset is registered in the campus inventory. Current status: {statusTitle}.</p></div></div>
+            <div className={`verification-status-banner ${authorized ? 'is-authorized' : 'is-flagged'}`}><span className="verification-status-symbol">{statusIcon}</span><div><h2>{authorized ? 'ASSET EXISTS' : `ASSET FLAGGED · ${statusTitle}`}</h2><p>This asset is registered in the campus inventory. Current status: {statusTitle}.</p></div></div>
             <div className="verification-asset-details">
               <div className="verification-asset-summary"><div className="verification-asset-image">{selectedAsset.ownerAvatarUrl ? <AuthenticatedImage src={selectedAsset.ownerAvatarUrl} alt={`${selectedAsset.ownerName} profile`} /> : <UserRound size={38} />}</div><div className="verification-asset-title"><h2>{selectedAsset.name}</h2><span>{selectedAsset.category}</span></div><div className="verification-asset-codes"><div><small>Asset Code</small><strong>{selectedAsset.id}</strong></div><div><small>Serial Number</small><strong>{selectedAsset.serial}</strong></div></div></div>
               <div className="verification-detail-row"><UserRound size={18} /><span>Owner</span><strong>{selectedAsset.ownerName}</strong></div>

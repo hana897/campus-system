@@ -110,6 +110,10 @@ export const SecurityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const signOut = async () => {
     await authService.logout();
     setCurrentUser(DEFAULT_OFFICER);
+    setNotifications([]);
+    setSettings(DEFAULT_SETTINGS);
+    setIsNotificationDrawerOpen(false);
+    setIsCommandPaletteOpen(false);
     setIsAuthenticated(false);
   };
 

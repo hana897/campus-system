@@ -4,15 +4,19 @@ import { ownerService } from '../../services/ownerService';
 import { AuthenticatedImage } from '../../components/common/AuthenticatedImage';
 import { Owner } from '../../types';
 import { Search, Box, ArrowRight } from 'lucide-react';
+import { useSecurity } from '../../context/SecurityContext';
 
 export const OwnerListPage: React.FC = () => {
   const navigate = useNavigate();
+  const { showToast } = useSecurity();
   const [owners, setOwners] = useState<Owner[]>([]);
   const [query, setQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
 
   useEffect(() => {
-    ownerService.getAll().then(setOwners);
+    ownerService.getAll().then(setOwners).catch((error: { message?: string }) => {
+      showToast({ type: 'error', title: 'Could not load owners', message: error.message || 'Try refreshing the page.' });
+    });
   }, []);
 
   const filteredOwners = owners.filter((o) => {
@@ -43,7 +47,7 @@ export const OwnerListPage: React.FC = () => {
           <Search size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
           <input
             type="text"
-            placeholder="Search by student name, matric number or email..."
+            placeholder="Search by name, university ID, or email..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="soc-input"
@@ -99,7 +103,7 @@ export const OwnerListPage: React.FC = () => {
                         fontSize: '1rem',
                       }}
                     >
-                      {owner.avatarUrl ? <AuthenticatedImage src={owner.avatarUrl} alt={`${owner.fullName} profile`} style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} /> : owner.fullName.split(' ').map((n) => n[0]).join('')}
+                      {owner.avatarUrl ? <AuthenticatedImage src={owner.avatarUrl} alt={`${owner.fullName} profile`} style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} /> : owner.fullName.trim().split(/\s+/).filter(Boolean).map((n) => n[0]).slice(0, 2).join('').toUpperCase()}
                     </div>
                     <div>
                       <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)' }}>

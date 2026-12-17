@@ -19,7 +19,9 @@ export const IncidentCenterPage: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    incidentService.getAll().then(setIncidents);
+    incidentService.getAll().then(setIncidents).catch((error: { message?: string }) => {
+      showToast({ type: 'error', title: 'Could not load incidents', message: error.message || 'Try refreshing the page.' });
+    });
   }, []);
 
   const resetState = () => {
@@ -202,7 +204,7 @@ export const IncidentCenterPage: React.FC = () => {
                   <MapPin size={12} /> {inc.gate}
                 </span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Clock size={12} /> {inc.reportedAt}
+                  <Clock size={12} /> {inc.reportedAt ? new Date(inc.reportedAt).toLocaleString() : '—'}
                 </span>
               </div>
             </div>

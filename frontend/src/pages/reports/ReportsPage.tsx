@@ -73,7 +73,7 @@ export const ReportsPage: React.FC = () => {
 
   const snapshot = [
     { label: 'Registered Assets', value: metrics?.totalRegisteredAssets ?? null, icon: Box, color: 'blue' },
-    { label: 'Active Security Accounts', value: metrics?.activeSecurityAccounts ?? null, icon: Users, color: 'violet' },
+    { label: 'Active Admin Accounts', value: metrics?.activeSecurityAccounts ?? null, icon: Users, color: 'violet' },
     { label: 'Successful Checks Today', value: metrics?.todayVerifications ? `${Math.round((metrics.successfulVerificationsToday / metrics.todayVerifications) * 100)}%` : metrics ? '—' : null, icon: CheckCircle2, color: 'green' },
   ];
 

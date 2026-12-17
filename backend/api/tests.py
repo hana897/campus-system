@@ -275,18 +275,18 @@ class TextOnlyFieldValidationTests(TestCase):
 
 class SystemNotificationTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create_user(
-            username="notification-admin@example.edu",
-            email="notification-admin@example.edu",
+        self.super_admin = User.objects.create_user(
+            username="notification-superadmin@example.edu",
+            email="notification-superadmin@example.edu",
             password="StrongPass123!",
             role="SUPER_ADMIN",
             is_superuser=True,
         )
-        self.other_user = User.objects.create_user(
-            username="notification-officer@example.edu",
-            email="notification-officer@example.edu",
+        self.admin_user = User.objects.create_user(
+            username="notification-admin@example.edu",
+            email="notification-admin@example.edu",
             password="StrongPass123!",
-            role="SECURITY",
+            role="ADMIN",
         )
         self.inactive_user = User.objects.create_user(
             username="notification-inactive@example.edu",
@@ -297,38 +297,46 @@ class SystemNotificationTests(TestCase):
         )
         self.raw_token = "test-system-notification-token"
         APIToken.objects.create(
-            user=self.admin,
+            user=self.super_admin,
             token_hash=hashlib.sha256(self.raw_token.encode("utf-8")).hexdigest(),
             expires_at=timezone.now() + timedelta(hours=1),
         )
 
-    def test_broadcast_targets_every_active_user_only(self):
+    def test_notify_by_role_targets_active_users_with_role_specific_content(self):
         session = MagicMock()
         session_factory = MagicMock()
         session_factory.return_value.__enter__.return_value = session
 
         with patch("api.views._sql_store", return_value=session_factory):
-            from api.views import _broadcast_notification
+            from api.views import _notify_by_role
 
-            _broadcast_notification(
-                title="New asset registered",
-                message="Laptop was registered.",
-                notification_type="info",
-                link="/assets/AST-001",
-            )
+            _notify_by_role({
+                "SUPER_ADMIN": {
+                    "title": "Audit notice",
+                    "message": "Super Admin audit message.",
+                    "type": "info",
+                    "link": "/reports",
+                },
+                "ADMIN": {
+                    "title": "Gate notice",
+                    "message": "Admin operational message.",
+                    "type": "warning",
+                    "link": "/assets/AST-001",
+                },
+            })
 
-        rows = session.add_all.call_args.args[0]
-        self.assertEqual(
-            {row.user_id for row in rows},
-            {self.admin.pk, self.other_user.pk},
-        )
-        self.assertTrue(all(row.title == "New asset registered" for row in rows))
-        self.assertTrue(all(row.read is False for row in rows))
-        self.assertTrue(all(row.link == "/assets/AST-001" for row in rows))
+        rows = {row.user_id: row for row in session.add_all.call_args.args[0]}
+        self.assertEqual(set(rows.keys()), {self.super_admin.pk, self.admin_user.pk})
+        self.assertEqual(rows[self.super_admin.pk].title, "Audit notice")
+        self.assertEqual(rows[self.super_admin.pk].link, "/reports")
+        self.assertEqual(rows[self.admin_user.pk].title, "Gate notice")
+        self.assertEqual(rows[self.admin_user.pk].type, "warning")
+        self.assertEqual(rows[self.admin_user.pk].link, "/assets/AST-001")
+        self.assertTrue(all(row.read is False for row in rows.values()))
         session.commit.assert_called_once()
 
-    def test_new_admin_creation_triggers_system_notification(self):
-        with patch("api.views._broadcast_notification") as broadcast, patch(
+    def test_new_admin_creation_triggers_role_differentiated_notifications(self):
+        with patch("api.views._notify_by_role") as notify, patch(
             "api.views._serialize_user", return_value={"id": "admin"}
         ):
             response = self.client.post(
@@ -345,11 +353,14 @@ class SystemNotificationTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(broadcast.call_args.kwargs["title"], "Administrator created")
-        self.assertIn("new-notification-admin@example.edu", broadcast.call_args.kwargs["message"])
+        role_map = notify.call_args.args[0]
+        self.assertEqual(role_map["SUPER_ADMIN"]["link"], "/settings/users")
+        self.assertEqual(role_map["ADMIN"]["link"], "/dashboard")
+        self.assertNotEqual(role_map["SUPER_ADMIN"]["title"], role_map["ADMIN"]["title"])
+        self.assertIn("new-notification-admin@example.edu", role_map["SUPER_ADMIN"]["message"])
 
     @patch("api.views._saved_file_url", return_value="")
-    def test_new_asset_creation_triggers_system_notification(self, _saved_file_url):
+    def test_new_asset_creation_triggers_role_differentiated_notifications(self, _saved_file_url):
         department = Department.objects.create(name="Notification Test")
         owner = Owner.objects.create(
             owner_type="STUDENT",
@@ -359,7 +370,7 @@ class SystemNotificationTests(TestCase):
         )
         AssetCategory.objects.create(name="Notification Laptop")
 
-        with patch("api.views._broadcast_notification") as broadcast:
+        with patch("api.views._notify_by_role") as notify:
             response = self.client.post(
                 "/api/assets/",
                 {
@@ -375,8 +386,10 @@ class SystemNotificationTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(broadcast.call_args.kwargs["title"], "New asset registered")
-        self.assertIn(response.json()["id"], broadcast.call_args.kwargs["message"])
+        role_map = notify.call_args.args[0]
+        self.assertNotEqual(role_map["SUPER_ADMIN"]["title"], role_map["ADMIN"]["title"])
+        self.assertIn(response.json()["id"], role_map["SUPER_ADMIN"]["message"])
+        self.assertIn(response.json()["id"], role_map["ADMIN"]["message"])
 
 
 class ReportExportTests(TestCase):
@@ -428,16 +441,17 @@ class ReportExportTests(TestCase):
             remarks="Report test interception",
         )
         User.objects.create_user(
-            username="report-security@example.edu",
-            email="report-security@example.edu",
+            username="report-superadmin@example.edu",
+            email="report-superadmin@example.edu",
             password="StrongPass123!",
-            role="SECURITY",
+            role="SUPER_ADMIN",
+            is_superuser=True,
         )
         User.objects.create_user(
-            username="inactive-security@example.edu",
-            email="inactive-security@example.edu",
+            username="inactive-admin@example.edu",
+            email="inactive-admin@example.edu",
             password="StrongPass123!",
-            role="SECURITY",
+            role="ADMIN",
             is_active=False,
         )
 
@@ -452,7 +466,7 @@ class ReportExportTests(TestCase):
         report_asset = overview["assets"][0]
         self.assertEqual(overview["todayVerifications"], 2)
         self.assertEqual(overview["successfulVerificationsToday"], 1)
-        self.assertEqual(overview["activeSecurityAccounts"], 1)
+        self.assertEqual(overview["activeSecurityAccounts"], 2)
         self.assertEqual(overview["interceptions"], 1)
         self.assertEqual(overview["authorizedCount"], 1)
         self.assertEqual(report_asset["id"], self.asset.asset_code)
@@ -577,3 +591,84 @@ class DatabaseMediaStorageTests(TestCase):
 
         make_qr.assert_called_once_with("https://campus.example.app/verification?code=AST-QR-001")
         self.assertEqual(Image.open(BytesIO(stored)).format, "PNG")
+
+
+class LoginAndVerificationApiTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            username="login-admin@example.edu",
+            email="login-admin@example.edu",
+            password="StrongPass123!",
+            first_name="Login",
+            last_name="Admin",
+            role="ADMIN",
+        )
+        department = Department.objects.create(name="Verification Test")
+        owner = Owner.objects.create(
+            owner_type="STUDENT",
+            owner_id="VER-001",
+            full_name="Test Owner",
+            department=department,
+        )
+        category = AssetCategory.objects.create(name="Laptop")
+        self.asset = Asset.objects.create(
+            asset_code="AST-2026-00999",
+            asset_name="ThinkPad X1",
+            brand="Lenovo",
+            model="X1 Carbon",
+            serial_number="mixedCaseSerial99",
+            category=category,
+            owner=owner,
+            status="AUTHORIZED",
+            registered_by=self.admin,
+        )
+
+    @patch("api.views._saved_file_url", return_value="")
+    def test_login_returns_token_and_admin_role(self, _saved_file_url):
+        response = self.client.post(
+            "/api/auth/login/",
+            {"email": "login-admin@example.edu", "password": "StrongPass123!"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["token"])
+        self.assertEqual(body["user"]["role"], "ADMIN")
+        self.assertEqual(body["user"]["position"], "Administrator")
+
+    def test_login_requires_email_and_password(self):
+        response = self.client.post(
+            "/api/auth/login/",
+            {"email": "", "password": ""},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["message"], "Email and password are required.")
+
+    @patch("api.views._saved_file_url", return_value="")
+    def test_verify_asset_matches_mixed_case_serial_and_handles_missing_asset(self, _saved_file_url):
+        login_res = self.client.post(
+            "/api/auth/login/",
+            {"email": "login-admin@example.edu", "password": "StrongPass123!"},
+            content_type="application/json",
+        )
+        token = login_res.json()["token"]
+
+        found = self.client.post(
+            "/api/verification/verify/",
+            {"asset_code": "mixedcaseserial99", "gate": "Main Gate"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(found.status_code, 200)
+        self.assertEqual(found.json()["asset"]["id"], "AST-2026-00999")
+        self.assertEqual(found.json()["asset"]["brand"], "Lenovo")
+
+        missing = self.client.post(
+            "/api/verification/verify/",
+            {"asset_code": "UNKNOWN-999", "gate": "Main Gate"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertEqual(missing.status_code, 404)
+        self.assertIn("not found", missing.json()["message"].lower())

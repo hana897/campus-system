@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from accounts.api_auth import issue_api_token, api_authenticated, require_api_roles, require_super_admin
@@ -105,14 +106,16 @@ def auth_login_api(request):
 
     try:
         body = json.loads(request.body.decode("utf-8"))
-        email = body.get("email", "").strip().lower()
-        password = body.get("password", "")
+        if not isinstance(body, dict):
+            body = {}
+        email = str(body.get("email") or "").strip().lower()
+        password = str(body.get("password") or "")
     except Exception:
         email = request.POST.get("email", "").strip().lower()
         password = request.POST.get("password", "")
 
-    if request.method != "POST":
-        return json_cors_response({"message": "POST required."}, status=405)
+    if not email or not password:
+        return json_cors_response({"message": "Email and password are required."}, status=400)
     user = User.objects.filter(email__iexact=email, is_active=True).first()
     if not user or not user.check_password(password):
         return json_cors_response({"message": "Invalid email or password."}, status=401)
@@ -123,7 +126,7 @@ def auth_login_api(request):
 
 
 def _serialize_user(user, request=None):
-    role_labels = {"SUPER_ADMIN": "Super Admin", "ADMIN": "Administrator", "SECURITY": "Security Officer", "MANAGER": "Asset Manager"}
+    role_labels = {"SUPER_ADMIN": "Super Admin", "ADMIN": "Administrator"}
     return {
         "id": str(user.pk),
         "officerId": f"SEC-{user.pk:05d}",
@@ -134,11 +137,11 @@ def _serialize_user(user, request=None):
         "phone": user.phone or "",
         "department": user.department,
         "position": role_labels.get(user.role, "Administrator"),
-        "role": user.role,
+        "role": user.role if user.role in role_labels else "ADMIN",
         "campus": "Main Campus",
         "assignedGate": "Main Gate",
         "status": "ACTIVE" if user.is_active else "SUSPENDED",
-        "clearanceLevel": 5 if user.role == "SUPER_ADMIN" else 2 if user.role == "ADMIN" else 1,
+        "clearanceLevel": 5 if user.role == "SUPER_ADMIN" else 2,
         "avatarUrl": _saved_file_url(user_id=user.pk, request=request),
         "joinedAt": user.date_joined.strftime("%Y-%m-%d"),
     }
@@ -215,13 +218,22 @@ def user_list_api(request):
         validate_password(password, candidate)
         candidate.set_password(password)
         candidate.save()
-        _broadcast_notification(
-            title="Administrator created",
-            message=f"{candidate.get_full_name() or email} ({email}) was added to the system.",
-            notification_type="success",
-            link="/settings/users",
-        )
-        return json_cors_response({**_serialize_user(candidate, request), "name": candidate.get_full_name() or email, "roleLabel": "Admin", "lastLogin": "Never"}, status=201)
+        admin_name = candidate.get_full_name() or email
+        _notify_by_role({
+            "SUPER_ADMIN": {
+                "title": "Administrator account created",
+                "message": f"New administrator {admin_name} ({email}) was added. Manage access in User Management.",
+                "type": "success",
+                "link": "/settings/users",
+            },
+            "ADMIN": {
+                "title": "New team administrator",
+                "message": f"{admin_name} ({email}) joined the campus administration team.",
+                "type": "info",
+                "link": "/dashboard",
+            },
+        })
+        return json_cors_response({**_serialize_user(candidate, request), "name": admin_name, "roleLabel": "Admin", "lastLogin": "Never"}, status=201)
     except (ValueError, UnicodeDecodeError):
         return json_cors_response({"message": "Invalid request body."}, status=400)
     except ValidationError as error:
@@ -246,11 +258,29 @@ def user_detail_api(request, user_id):
         if "isActive" in data:
             user.is_active = bool(data["isActive"])
             user.save(update_fields=["is_active"])
+            if not user.is_active:
+                APIToken.objects.filter(user=user).delete()
+            _notify_by_role({
+                "SUPER_ADMIN": {
+                    "title": "Administrator status updated",
+                    "message": f"{user.get_full_name() or user.email} ({user.email}) is now {'active' if user.is_active else 'inactive'}.",
+                    "type": "info" if user.is_active else "warning",
+                    "link": "/settings/users",
+                },
+            })
         return json_cors_response({**_serialize_user(user, request), "name": user.get_full_name() or user.email, "roleLabel": "Admin"})
     if request.method == "DELETE":
         user.is_active = False
         user.save(update_fields=["is_active"])
         APIToken.objects.filter(user=user).delete()
+        _notify_by_role({
+            "SUPER_ADMIN": {
+                "title": "Administrator disabled",
+                "message": f"{user.get_full_name() or user.email} ({user.email}) was disabled.",
+                "type": "warning",
+                "link": "/settings/users",
+            },
+        })
         return json_cors_response({"message": "Administrator access has been disabled."})
     return json_cors_response({"message": "PATCH or DELETE required."}, status=405)
 
@@ -277,10 +307,15 @@ def profile_update_api(request):
     elif request.FILES:
         data, uploaded_files = request.POST, request.FILES
     else:
-        data, uploaded_files = json.loads(request.body.decode("utf-8") or "{}"), {}
+        try:
+            data, uploaded_files = json.loads(request.body.decode("utf-8") or "{}"), {}
+        except (ValueError, UnicodeDecodeError):
+            return json_cors_response({"message": "Invalid request body."}, status=400)
+    if "phone" in data and len(str(data["phone"]).strip()) > User._meta.get_field("phone").max_length:
+        return json_cors_response({"message": "Phone number must be 15 characters or fewer."}, status=400)
     for key in ("first_name", "last_name", "phone", "department"):
         if key in data:
-            setattr(user, key, data[key].strip())
+            setattr(user, key, str(data[key]).strip())
     if "profile_picture" in request.FILES:
         try:
             _save_uploaded_file(request.FILES["profile_picture"], user_id=user.pk, kind="profile")
@@ -294,6 +329,20 @@ def profile_update_api(request):
         user.username = email
     user.save()
     return json_cors_response(_serialize_user(user, request))
+
+def _actor_name(user):
+    return user.get_full_name() or user.email
+
+
+def _next_asset_code():
+    year = timezone.now().year
+    counter = Asset.objects.count() + 101
+    candidate = f"AST-{year}-{str(counter).zfill(5)}"
+    while Asset.objects.filter(asset_code__iexact=candidate).exists():
+        counter += 1
+        candidate = f"AST-{year}-{str(counter).zfill(5)}"
+    return candidate
+
 
 @csrf_exempt
 @require_api_roles("ADMIN", "SUPER_ADMIN")
@@ -309,10 +358,18 @@ def asset_list_api(request):
                 error = _text_only_error(label, "" if value is None else value)
                 if error:
                     return json_cors_response({"error": error}, status=400)
-            category_name = data.get("category", "Other")
+            asset_name = str(data.get("name") or data.get("asset_name") or "").strip()
+            serial_number = str(data.get("serial") or data.get("serial_number") or "").strip()
+            if not asset_name or not serial_number:
+                return json_cors_response({"error": "Asset title and serial number are required."}, status=400)
+            if Asset.objects.filter(serial_number__iexact=serial_number).exists():
+                return json_cors_response({"error": "An asset with this serial number already exists."}, status=409)
+            category_name = str(data.get("category") or "Other").strip() or "Other"
             category, _ = AssetCategory.objects.get_or_create(name=category_name)
-            
-            asset_code = data.get("asset_code") or f"AST-2026-{str(Asset.objects.count() + 101).zfill(5)}"
+
+            asset_code = str(data.get("asset_code") or "").strip() or _next_asset_code()
+            if Asset.objects.filter(asset_code__iexact=asset_code).exists():
+                return json_cors_response({"error": "An asset with this asset code already exists."}, status=409)
             registration_value = str(data.get("registrationDateTime") or "").strip()
             registration_datetime = parse_datetime(registration_value) if registration_value else None
             if registration_value and registration_datetime is None:
@@ -329,13 +386,13 @@ def asset_list_api(request):
                 return json_cors_response({"error": "The selected owner was not found. Refresh the Owners directory and select a registered person."}, status=400)
             asset = Asset.objects.create(
                 asset_code=asset_code,
-                asset_name=data.get("name") or data.get("asset_name", ""),
-                brand=data.get("brand", ""),
-                model=data.get("model", ""),
-                notes=data.get("notes", ""),
-                serial_number=data.get("serial") or data.get("serial_number", ""),
+                asset_name=asset_name,
+                brand=str(data.get("brand") or "").strip(),
+                model=str(data.get("model") or "").strip(),
+                notes=str(data.get("notes") or "").strip(),
+                serial_number=serial_number,
                 category=category,
-                status=data.get("status", "AUTHORIZED"),
+                status=str(data.get("status") or "AUTHORIZED").strip().upper(),
                 image=request.FILES.get("image"),
                 owner=owner,
                 registered_by=request.api_user,
@@ -343,12 +400,21 @@ def asset_list_api(request):
             if registration_datetime:
                 asset.created_at = registration_datetime
                 asset.save(update_fields=["created_at"])
-            _broadcast_notification(
-                title="New asset registered",
-                message=f"{asset.asset_name} ({asset.asset_code}) was registered to {owner.full_name}.",
-                notification_type="info",
-                link=f"/assets/{asset.asset_code}",
-            )
+            actor = _actor_name(request.api_user)
+            _notify_by_role({
+                "SUPER_ADMIN": {
+                    "title": "Asset registry audit: New item",
+                    "message": f"{actor} registered {asset.asset_name} ({asset.asset_code}) to {owner.full_name}.",
+                    "type": "info",
+                    "link": f"/assets/{asset.asset_code}",
+                },
+                "ADMIN": {
+                    "title": "New asset registered",
+                    "message": f"{asset.asset_name} ({asset.asset_code}) for {owner.full_name} is ready for gate verification.",
+                    "type": "info",
+                    "link": f"/assets/{asset.asset_code}",
+                },
+            })
             return json_cors_response({
                 "id": asset.asset_code,
                 "name": asset.asset_name,
@@ -365,12 +431,13 @@ def asset_list_api(request):
                 "department": asset.owner.department.name if asset.owner and asset.owner.department else "General Campus",
                 "ownerPhone": asset.owner.phone or "" if asset.owner else "",
                 "ownerAvatarUrl": _saved_file_url(owner_id=asset.owner_id, request=request) if asset.owner_id else "",
-                "ownerPhone": asset.owner.phone or "" if asset.owner else "",
                 "photoUrl": request.build_absolute_uri(asset.image.url) if asset.image else "",
                 "notes": asset.notes,
                 "registeredBy": asset.registered_by.get_full_name() if asset.registered_by else "Unknown",
                 "registeredByAvatarUrl": _saved_file_url(user_id=asset.registered_by_id, request=request) if asset.registered_by_id else "",
             }, status=201)
+        except IntegrityError:
+            return json_cors_response({"error": "An asset with this serial number or asset code already exists."}, status=409)
         except Exception as e:
             return json_cors_response({"error": str(e)}, status=400)
 
@@ -385,7 +452,12 @@ def asset_list_api(request):
     if category_filter and category_filter != "ALL":
         qs = qs.filter(category__name=category_filter)
     if query:
-        qs = qs.filter(asset_name__icontains=query) | qs.filter(asset_code__icontains=query) | qs.filter(serial_number__icontains=query)
+        qs = qs.filter(
+            Q(asset_name__icontains=query)
+            | Q(asset_code__icontains=query)
+            | Q(serial_number__icontains=query)
+            | Q(owner__full_name__icontains=query)
+        )
 
     result = []
     for a in qs[:100]:
@@ -419,19 +491,28 @@ def asset_detail_api(request, code):
     preflight = handle_cors_preflight(request)
     if preflight: return preflight
 
-    try:
-        a = Asset.objects.select_related("category", "owner", "owner__department", "registered_by").get(asset_code=code)
-    except Asset.DoesNotExist:
-        try:
-            a = Asset.objects.select_related("category", "owner", "owner__department", "registered_by").get(serial_number=code)
-        except Asset.DoesNotExist:
-            return json_cors_response({"error": "Asset not found"}, status=404)
+    a = Asset.objects.select_related("category", "owner", "owner__department", "registered_by").filter(asset_code__iexact=code).first()
+    if not a:
+        a = Asset.objects.select_related("category", "owner", "owner__department", "registered_by").filter(serial_number__iexact=code).first()
+    if not a:
+        return json_cors_response({"error": "Asset not found"}, status=404)
 
     if request.method in ["PUT", "PATCH"]:
         try:
             data = json.loads(request.body.decode("utf-8"))
+            previous_status = a.status
             if "status" in data:
-                a.status = data["status"]
+                new_status = str(data["status"]).strip().upper()
+                allowed_statuses = {"AUTHORIZED", "LOST", "STOLEN", "UNDER_REVIEW", "RECOVERED", "MAINTENANCE", "DISPOSED"}
+                if new_status not in allowed_statuses:
+                    return json_cors_response({"error": "Select a valid asset status."}, status=400)
+                a.status = new_status
+            if "notes" in data and data["notes"] is not None:
+                notes_val = str(data["notes"]).strip()
+                error = _text_only_error("Notes", notes_val)
+                if error:
+                    return json_cors_response({"error": error}, status=400)
+                a.notes = notes_val
             if "ownerId" in data:
                 owner_value = str(data.get("ownerId") or "").strip()
                 owner = Owner.objects.filter(owner_id__iexact=owner_value).select_related("department").first()
@@ -439,6 +520,53 @@ def asset_detail_api(request, code):
                     return json_cors_response({"error": "Select a registered owner from the directory."}, status=400)
                 a.owner = owner
             a.save()
+            if a.status != previous_status:
+                actor = _actor_name(request.api_user)
+                if a.status == "STOLEN":
+                    _notify_by_role({
+                        "SUPER_ADMIN": {
+                            "title": "Security escalation: Asset stolen",
+                            "message": f"{actor} flagged {a.asset_name} ({a.asset_code}) as STOLEN. Review incident reports and audit logs.",
+                            "type": "critical",
+                            "link": "/reports",
+                        },
+                        "ADMIN": {
+                            "title": "Gate alert: Stolen asset",
+                            "message": f"Intercept {a.asset_name} ({a.asset_code}) at campus gates immediately.",
+                            "type": "critical",
+                            "link": f"/assets/{a.asset_code}",
+                        },
+                    })
+                elif a.status in ("LOST", "UNDER_REVIEW"):
+                    _notify_by_role({
+                        "SUPER_ADMIN": {
+                            "title": f"Audit alert: Asset marked {a.status.replace('_', ' ')}",
+                            "message": f"{actor} updated {a.asset_name} ({a.asset_code}) to {a.status}.",
+                            "type": "warning",
+                            "link": f"/assets/{a.asset_code}",
+                        },
+                        "ADMIN": {
+                            "title": f"Gate watch: Asset {a.status.replace('_', ' ').lower()}",
+                            "message": f"Hold {a.asset_name} ({a.asset_code}) for owner verification if scanned at a gate.",
+                            "type": "warning",
+                            "link": f"/assets/{a.asset_code}",
+                        },
+                    })
+                else:
+                    _notify_by_role({
+                        "SUPER_ADMIN": {
+                            "title": "Asset status updated",
+                            "message": f"{actor} changed {a.asset_name} ({a.asset_code}) from {previous_status} to {a.status}.",
+                            "type": "success" if a.status == "AUTHORIZED" else "info",
+                            "link": f"/assets/{a.asset_code}",
+                        },
+                        "ADMIN": {
+                            "title": "Asset clearance updated",
+                            "message": f"{a.asset_name} ({a.asset_code}) is now marked {a.status}.",
+                            "type": "success" if a.status == "AUTHORIZED" else "info",
+                            "link": f"/assets/{a.asset_code}",
+                        },
+                    })
         except Exception as e:
             return json_cors_response({"error": str(e)}, status=400)
 
@@ -494,7 +622,7 @@ def owner_list_api(request):
     if preflight: return preflight
 
     if request.method == "POST":
-        if request.api_user.role not in ("ADMIN", "SUPER_ADMIN", "MANAGER"):
+        if request.api_user.role not in ("ADMIN", "SUPER_ADMIN"):
             return json_cors_response({"message": "You do not have permission to add owners."}, status=403)
         data = request.POST
         owner_id = data.get("universityId", "").strip()
@@ -528,12 +656,21 @@ def owner_list_api(request):
             return json_cors_response({"message": "An owner with this university ID already exists."}, status=409)
         if request.FILES.get("photo"):
             _save_uploaded_file(request.FILES["photo"], owner_id=owner.pk, kind="owner-photo")
-        _broadcast_notification(
-            title="New owner registered",
-            message=f"{owner.full_name} ({owner.owner_id}) was added to the owner directory.",
-            notification_type="info",
-            link=f"/owners/{owner.pk}",
-        )
+        actor = _actor_name(request.api_user)
+        _notify_by_role({
+            "SUPER_ADMIN": {
+                "title": "Owner directory audit",
+                "message": f"{actor} registered {owner.full_name} ({owner.owner_id}) in {owner.department.name}.",
+                "type": "info",
+                "link": f"/owners/{owner.pk}",
+            },
+            "ADMIN": {
+                "title": "New owner registered",
+                "message": f"{owner.full_name} ({owner.owner_id}) was added and can now be assigned campus assets.",
+                "type": "info",
+                "link": f"/owners/{owner.pk}",
+            },
+        })
         return json_cors_response(_serialize_owner(owner, request), status=201)
 
     if request.method != "GET":
@@ -554,7 +691,7 @@ def owner_detail_api(request, owner_id):
         return json_cors_response({"message": "Owner not found."}, status=404)
 
     if request.method == "PATCH":
-        if request.api_user.role not in ("ADMIN", "SUPER_ADMIN", "MANAGER"):
+        if request.api_user.role not in ("ADMIN", "SUPER_ADMIN"):
             return json_cors_response({"message": "You do not have permission to update owners."}, status=403)
 
         if request.content_type and "multipart/form-data" in request.content_type:
@@ -657,14 +794,14 @@ def verify_asset_api(request):
         code = request.POST.get("asset_code", "")
         gate = request.POST.get("gate") or "Main Gate"
 
-    code = code.strip().upper()
-    try:
-        a = Asset.objects.select_related("category", "owner", "owner__department").get(asset_code=code)
-    except Asset.DoesNotExist:
-        try:
-            a = Asset.objects.select_related("category", "owner", "owner__department").get(serial_number=code)
-        except Asset.DoesNotExist:
-            return json_cors_response({"message": f"Asset '{code}' not found in campus database."}, status=404)
+    code = str(code or "").strip().upper()
+    if not code:
+        return json_cors_response({"message": "Asset code is required."}, status=400)
+    a = Asset.objects.select_related("category", "owner", "owner__department", "registered_by").filter(asset_code__iexact=code).first()
+    if not a:
+        a = Asset.objects.select_related("category", "owner", "owner__department", "registered_by").filter(serial_number__iexact=code).first()
+    if not a:
+        return json_cors_response({"message": f"Asset '{code}' not found in campus database."}, status=404)
 
     # Log verification
     log = VerificationLog.objects.create(
@@ -679,8 +816,8 @@ def verify_asset_api(request):
         "asset": {
             "id": a.asset_code,
             "name": a.asset_name,
-            "brand": a.category.name,
-            "model": a.asset_name,
+            "brand": a.brand or a.category.name,
+            "model": a.model or a.asset_name,
             "serial": a.serial_number,
             "category": a.category.name,
             "color": "Standard",
@@ -690,9 +827,10 @@ def verify_asset_api(request):
             "ownerAvatarUrl": _saved_file_url(owner_id=a.owner_id, request=request) if a.owner_id else "",
             "department": a.owner.department.name if a.owner and a.owner.department else "General Campus",
             "ownerPhone": a.owner.phone or "" if a.owner else "",
-            "registeredBy": request.api_user.get_full_name(),
-            "registeredByAvatarUrl": _saved_file_url(user_id=request.api_user.pk, request=request),
-            "notes": "Verified by Security Terminal."
+            "photoUrl": request.build_absolute_uri(a.image.url) if a.image else "",
+            "registeredBy": (a.registered_by.get_full_name() or a.registered_by.email) if a.registered_by else "Unknown",
+            "registeredByAvatarUrl": _saved_file_url(user_id=a.registered_by_id, request=request) if a.registered_by_id else "",
+            "notes": a.notes or "Verified by Security Terminal."
         },
         "log": {
             "id": f"vlog-{log.id}",
@@ -701,7 +839,7 @@ def verify_asset_api(request):
             "timestamp": log.verified_at.isoformat(),
             "gate": gate,
             "result": a.status,
-            "officerName": request.api_user.get_full_name(),
+            "officerName": _actor_name(request.api_user),
             "officerId": f"SEC-{request.api_user.pk:05d}",
             "method": log.verification_method,
             "remarks": log.remarks or ""
@@ -735,7 +873,7 @@ def verification_history_api(request):
     return json_cors_response(result)
 
 @csrf_exempt
-@require_api_roles("ADMIN", "SUPER_ADMIN", "SECURITY")
+@require_api_roles("ADMIN", "SUPER_ADMIN")
 def exit_pass_api(request):
     preflight = handle_cors_preflight(request)
     if preflight: return preflight
@@ -743,8 +881,11 @@ def exit_pass_api(request):
     if request.method == "POST":
         try:
             data = json.loads(request.body.decode("utf-8"))
-            asset_code = data.get("assetId")
-            asset = Asset.objects.get(asset_code=asset_code)
+            asset_code = str(data.get("assetId") or "").strip()
+            asset = Asset.objects.select_related("owner", "owner__department").filter(asset_code__iexact=asset_code).first()
+            if not asset:
+                return json_cors_response({"message": "Asset not found."}, status=404)
+            gate = data.get("gate") or "Main Gate"
             req = ExitRequest.objects.create(
                 asset=asset,
                 reason=data.get("reason", "Personal"),
@@ -752,22 +893,32 @@ def exit_pass_api(request):
                 approved_at=timezone.now(),
                 remarks=f"Gate Pass issued for {data.get('destination', 'Off-campus')}"
             )
-            _broadcast_notification(
-                title="Exit pass issued",
-                message=f"An exit pass was issued for {asset.asset_name} ({asset.asset_code}).",
-                notification_type="success",
-                link="/verification",
-            )
+            pass_code = f"GP-{timezone.now().year}-{str(req.id).zfill(6)}"
+            actor = _actor_name(request.api_user)
+            _notify_by_role({
+                "SUPER_ADMIN": {
+                    "title": "Exit pass audit log",
+                    "message": f"{actor} issued exit pass {pass_code} for {asset.asset_name} ({asset.asset_code}) at {gate}.",
+                    "type": "info",
+                    "link": "/verification/history",
+                },
+                "ADMIN": {
+                    "title": "Exit pass issued",
+                    "message": f"Gate pass {pass_code} approved for {asset.asset_name} ({asset.asset_code}) at {gate}.",
+                    "type": "success",
+                    "link": "/verification",
+                },
+            })
             return json_cors_response({
                 "id": f"pass-{req.id}",
-                "passCode": f"GP-2026-{str(req.id).zfill(6)}",
+                "passCode": pass_code,
                 "assetId": asset.asset_code,
                 "assetName": asset.asset_name,
                 "ownerName": asset.owner.full_name if asset.owner else "Unassigned",
                 "universityId": asset.owner.owner_id if asset.owner else "N/A",
                 "department": asset.owner.department.name if asset.owner and asset.owner.department else "General Campus",
-                "gate": data.get("gate") or "Main Gate",
-                "officerName": request.api_user.get_full_name() or request.api_user.email,
+                "gate": gate,
+                "officerName": actor,
                 "issuedAt": timezone.now().strftime("%d %b %Y %H:%M"),
                 "status": "AUTHORIZED"
             }, status=201)
@@ -802,7 +953,7 @@ def reports_overview_api(request):
         "authorizedCount": authorized,
         "flaggedCount": lost + stolen + Asset.objects.filter(status="UNDER_REVIEW").count(),
         "interceptions": VerificationLog.objects.filter(verified_at__date=today).filter(Q(result="STOLEN") | Q(result="LOST")).count(),
-        "activeSecurityAccounts": User.objects.filter(is_active=True, role="SECURITY").count(),
+        "activeSecurityAccounts": User.objects.filter(is_active=True, role__in=("SUPER_ADMIN", "ADMIN")).count(),
         "ownerCount": Owner.objects.count(),
         "assets": [{
             "id": asset.asset_code,
@@ -1018,25 +1169,37 @@ def _sql_store():
     return SessionLocal
 
 
-def _broadcast_notification(*, title, message, notification_type="info", link=""):
+def _notify_by_role(role_notifications):
+    """Create role-tailored notifications for active users matching each configured role."""
     from .sql_store import NotificationRecord
 
-    user_ids = list(User.objects.filter(is_active=True).values_list("pk", flat=True))
-    if not user_ids:
+    if not role_notifications:
+        return
+    recipients = list(
+        User.objects.filter(is_active=True, role__in=tuple(role_notifications.keys())).values_list("pk", "role")
+    )
+    if not recipients:
+        return
+    records = []
+    for user_id, role in recipients:
+        payload = role_notifications.get(role)
+        if not payload:
+            continue
+        records.append(
+            NotificationRecord(
+                user_id=user_id,
+                title=payload["title"],
+                message=payload["message"],
+                type=payload.get("type", "info"),
+                read=False,
+                link=payload.get("link", ""),
+            )
+        )
+    if not records:
         return
     Session = _sql_store()
     with Session() as session:
-        session.add_all([
-            NotificationRecord(
-                user_id=user_id,
-                title=title,
-                message=message,
-                type=notification_type,
-                read=False,
-                link=link,
-            )
-            for user_id in user_ids
-        ])
+        session.add_all(records)
         session.commit()
 
 
@@ -1083,12 +1246,21 @@ def incidents_api(request):
                 resolution_notes=str(data.get("resolutionNotes", "")), created_by_user_id=request.api_user.pk,
             )
             session.add(row); session.commit(); session.refresh(row)
-            _broadcast_notification(
-                title="New incident reported",
-                message=f"{row.title} ({row.incident_number}) was reported.",
-                notification_type="warning" if row.severity in ("HIGH", "CRITICAL") else "info",
-                link="/incidents",
-            )
+            is_high = row.severity in ("HIGH", "CRITICAL")
+            _notify_by_role({
+                "SUPER_ADMIN": {
+                    "title": f"Command escalation: {row.severity} incident" if is_high else "Incident report logged",
+                    "message": f"{row.incident_number} ({row.title}) at {row.gate} requires supervisory review.",
+                    "type": "critical" if row.severity == "CRITICAL" else ("warning" if is_high else "info"),
+                    "link": "/incidents",
+                },
+                "ADMIN": {
+                    "title": "Checkpoint alert: Incident reported" if is_high else "New incident reported",
+                    "message": f"{row.title} ({row.incident_number}) was logged at {row.gate}.",
+                    "type": "warning" if is_high else "info",
+                    "link": "/incidents",
+                },
+            })
             return json_cors_response(_incident_json(row), status=201)
         except (ValueError, UnicodeDecodeError):
             return json_cors_response({"message": "Invalid request body."}, status=400)
@@ -1231,7 +1403,7 @@ def stored_file_api(request, file_id):
     Session = _sql_store()
     with Session() as session:
         row = session.get(StoredFile, file_id)
-        if not row or (row.user_id and row.user_id != request.api_user.pk):
+        if not row:
             return json_cors_response({"message": "File not found."}, status=404)
         response = HttpResponse(row.content, content_type=row.mime_type)
         response["Content-Disposition"] = f'inline; filename="{row.file_name.replace(chr(34), "")}"'

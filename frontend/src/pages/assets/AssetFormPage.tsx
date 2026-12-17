@@ -119,6 +119,10 @@ export const AssetFormPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!name.trim() || !serial.trim() || !category.trim()) {
+      showToast({ type: 'warning', title: 'Required fields missing', message: 'Enter the asset title, category, and serial number.' });
+      return;
+    }
     if (!ownerFullName.trim()) {
       showToast({ type: 'warning', title: 'Owner name required', message: 'Enter the owner’s full name before registering this asset.' });
       return;
@@ -155,8 +159,9 @@ export const AssetFormPage: React.FC = () => {
         });
       setOwners((current) => [savedOwner, ...current.filter((owner) => owner.id !== savedOwner.id)]);
       const created = await assetService.create({
-        name, brand, model, serial, category, color: '', ownerId: savedOwner.universityId, ownerName: savedOwner.fullName, ownerMatric: savedOwner.universityId,
-        department, status: 'AUTHORIZED', description, notes: extraNotes || undefined, registrationDateTime: new Date(registrationDateTime).toISOString(),
+        name: name.trim(), brand: brand.trim(), model: model.trim(), serial: serial.trim(), category: category.trim(), color: '', ownerId: savedOwner.universityId, ownerName: savedOwner.fullName, ownerMatric: savedOwner.universityId,
+        department, status: 'AUTHORIZED', description, notes: extraNotes || undefined,
+        registrationDateTime: registrationDateTime ? new Date(registrationDateTime).toISOString() : undefined,
       });
       showToast({ type: 'success', title: 'Asset Registered', message: `${created.name} registered under ID ${created.id}.` });
       navigate(`/assets/${created.id}`);
@@ -233,7 +238,7 @@ export const AssetFormPage: React.FC = () => {
           </section>
 
           <section className="soc-card asset-form-card">
-            <h2><CalendarDays size={18} /> <span>4. Registration Details</span></h2>
+            <h2><CalendarDays size={18} /> <span>3. Registration Details</span></h2>
             <div className="asset-field-grid">
               <Field label="Registered By"><div className="asset-input-icon"><UserRound size={16} /><input className="soc-input" value={`${currentUser.firstName} ${currentUser.lastName}`} readOnly /></div></Field>
               <Field label="Registration Date" required><div className="asset-input-icon"><CalendarDays size={16} /><input className="soc-input" type="datetime-local" value={registrationDateTime} onChange={(event) => setRegistrationDateTime(event.target.value)} required /></div></Field>

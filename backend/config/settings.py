@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     "dashboard",
     "reports",
     "api",
+    "corsheaders",
 
     "django.contrib.admin",
     "django.contrib.auth",
@@ -83,6 +84,7 @@ INSTALLED_APPS = [
 # --------------------------------------------------
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -281,3 +283,9 @@ SESSION_COOKIE_AGE = 1800
 
 # Refresh the timeout after each request
 SESSION_SAVE_EVERY_REQUEST = True
+
+
+# --------------------------------------------------
+# CORS (Frontend API Access)
+# --------------------------------------------------
+CORS_ALLOW_ALL_ORIGINS = True

@@ -7,7 +7,7 @@ export const apiClient = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 8000,
+  timeout: 20000,
 });
 
 // Request Interceptor: Attach security auth token
@@ -30,10 +30,14 @@ apiClient.interceptors.response.use(
       localStorage.removeItem('soc_token');
       window.dispatchEvent(new Event('scsams:unauthorized'));
     }
-    const customError = {
-      message: error.response?.data?.message || error.response?.data?.error || 'Security service did not respond. Check terminal connection.',
-      status: error.response?.status || 500,
-    };
+    const status: number = error.response?.status || 500;
+    const serverMessage = error.response?.data?.message || error.response?.data?.error;
+    const fallbackMessage = error.code === 'ECONNABORTED'
+      ? 'Security service timed out. Please try again.'
+      : error.response
+        ? `Security service error (${error.response.status}). Please try again.`
+        : 'Security service did not respond. Check terminal connection.';
+    const customError = Object.assign(new Error(serverMessage || fallbackMessage), { status });
     return Promise.reject(customError);
   }
 );

@@ -31,10 +31,17 @@ export const CommandPalette: React.FC = () => {
     }
 
     const timer = setTimeout(async () => {
-      const assets = await assetService.getAll({ query });
-      const owners = await ownerService.getAll(query);
-      setMatchingAssets(assets.slice(0, 4));
-      setMatchingOwners(owners.slice(0, 3));
+      try {
+        const [assets, owners] = await Promise.all([
+          assetService.getAll({ query }),
+          ownerService.getAll(query),
+        ]);
+        setMatchingAssets(assets.slice(0, 4));
+        setMatchingOwners(owners.slice(0, 3));
+      } catch {
+        setMatchingAssets([]);
+        setMatchingOwners([]);
+      }
     }, 150);
 
     return () => clearTimeout(timer);
@@ -95,6 +102,12 @@ export const CommandPalette: React.FC = () => {
             placeholder="Search asset ID, serial number, student ID, or command..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && query.trim() && matchingAssets.length === 0 && matchingOwners.length === 0) {
+                e.preventDefault();
+                handleSelect(`/verification?code=${encodeURIComponent(query.trim())}`);
+              }
+            }}
             style={{
               flex: 1,
               background: 'none',

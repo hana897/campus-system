@@ -42,6 +42,8 @@ export const VerificationHistoryPage: React.FC = () => {
       setLogs(history);
       setAssets(allAssets);
       setOwners(allOwners);
+    }).catch((error: { message?: string }) => {
+      showToast({ type: 'error', title: 'Could not load history', message: error.message || 'Try refreshing the page.' });
     });
   }, []);
 
@@ -105,7 +107,7 @@ export const VerificationHistoryPage: React.FC = () => {
             const state = statusLabel(log.result);
             return <tr key={log.id}>
               <td className="history-date-cell">{displayDate(log.timestamp)}</td>
-              <td><div className="history-asset-cell">{asset?.photoUrl ? <img src={asset.photoUrl} alt="" /> : <span className="history-asset-placeholder">▣</span>}<div><strong>{log.assetName}</strong><small>{asset?.category || log.method.replace('_', ' ')}</small></div></div></td>
+              <td><div className="history-asset-cell">{asset?.photoUrl ? <AuthenticatedImage src={asset.photoUrl} alt="" /> : <span className="history-asset-placeholder">▣</span>}<div><strong>{log.assetName}</strong><small>{asset?.category || log.method.replace('_', ' ')}</small></div></div></td>
               <td className="history-code-cell">{log.assetId}</td>
               <td><div className="history-owner-cell"><span className="history-avatar">{owner?.avatarUrl ? <AuthenticatedImage src={owner.avatarUrl} alt="" /> : <span>{log.ownerName.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span>}</span><div><strong>{log.ownerName}</strong><small>{owner?.department || log.ownerId}</small></div></div></td>
               <td><span className={`history-status status-${log.result.toLowerCase().replace('_', '-')}`}><i />{state}</span></td>

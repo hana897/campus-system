@@ -20,8 +20,26 @@ export const ProfilePage: React.FC = () => {
   const [email, setEmail] = useState(currentUser.email);
   const [phone, setPhone] = useState(currentUser.phone);
   const [avatarFile, setAvatarFile] = useState<File | undefined>();
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState('');
   const [recentActivity, setRecentActivity] = useState<VerificationLog[]>([]);
   const avatarInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setFirstName(currentUser.firstName);
+    setLastName(currentUser.lastName);
+    setEmail(currentUser.email);
+    setPhone(currentUser.phone);
+  }, [currentUser.firstName, currentUser.lastName, currentUser.email, currentUser.phone]);
+
+  useEffect(() => {
+    if (!avatarFile) {
+      setAvatarPreviewUrl('');
+      return;
+    }
+    const url = URL.createObjectURL(avatarFile);
+    setAvatarPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [avatarFile]);
 
   useEffect(() => { void verificationService.getHistory().then((history) => setRecentActivity(history.slice(0, 5))).catch(() => setRecentActivity([])); }, []);
 
@@ -33,8 +51,8 @@ export const ProfilePage: React.FC = () => {
       setAvatarFile(undefined);
       setEditing(false);
       showToast({ type: 'success', title: 'Profile updated', message: 'Your profile information has been saved.' });
-    } catch {
-      showToast({ type: 'error', title: 'Unable to save', message: 'Please try again.' });
+    } catch (error) {
+      showToast({ type: 'error', title: 'Unable to save', message: (error as { message?: string }).message || 'Please try again.' });
     }
   };
 
@@ -90,7 +108,7 @@ export const ProfilePage: React.FC = () => {
 
       <section className="profile-hero">
         <div className="profile-identity">
-          <button type="button" className="profile-avatar-large" onClick={() => avatarInput.current?.click()} aria-label="Change profile picture">{avatarFile ? <img src={URL.createObjectURL(avatarFile)} alt="Profile preview" /> : currentUser.avatarUrl ? <AuthenticatedImage src={currentUser.avatarUrl} alt="Profile" /> : <>{currentUser.firstName[0]}{currentUser.lastName[0]}</>}<span className="profile-avatar-camera"><UserRound size={16} /></span></button><input ref={avatarInput} hidden type="file" accept="image/*" onChange={(event) => { void handleAvatarSelected(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+          <button type="button" className="profile-avatar-large" onClick={() => avatarInput.current?.click()} aria-label="Change profile picture">{avatarPreviewUrl ? <img src={avatarPreviewUrl} alt="Profile preview" /> : currentUser.avatarUrl ? <AuthenticatedImage src={currentUser.avatarUrl} alt="Profile" /> : <>{currentUser.firstName[0]}{currentUser.lastName[0]}</>}<span className="profile-avatar-camera"><UserRound size={16} /></span></button><input ref={avatarInput} hidden type="file" accept="image/*" onChange={(event) => { void handleAvatarSelected(event.target.files?.[0]); event.currentTarget.value = ''; }} />
           <div className="profile-identity-copy">
             <h1>{currentUser.firstName} {currentUser.lastName}</h1>
             <p className="profile-role">{currentUser.position}</p>
@@ -99,7 +117,7 @@ export const ProfilePage: React.FC = () => {
         </div>
         <div className="profile-hero-aside">
           <span className={`profile-status ${currentUser.status === 'ACTIVE' ? 'is-active' : ''}`}><i />{currentUser.status.replace('_', ' ')}</span>
-          <div className="profile-date-line"><CalendarDays size={16} /><span><small>Account created</small><strong>{new Date(currentUser.joinedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</strong></span></div>
+          <div className="profile-date-line"><CalendarDays size={16} /><span><small>Account created</small><strong>{currentUser.joinedAt ? new Date(currentUser.joinedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}</strong></span></div>
           <div className="profile-hero-actions"><button className="soc-btn soc-btn-primary" onClick={() => setEditing(true)}><Edit3 size={16} />Edit profile</button><button className="soc-btn soc-btn-secondary" onClick={() => { setActiveTab('Security'); navigate('/settings/security'); }}><KeyRound size={16} />Change password</button></div>
         </div>
       </section>
@@ -112,14 +130,14 @@ export const ProfilePage: React.FC = () => {
         <section className="soc-card profile-info-card">
           <div className="section-heading"><div><h2><UserRound size={19} />{activeTab}</h2><p>Information associated with your campus account.</p></div></div>
           {activeTab === 'Personal information' && <div className="profile-fields">{fields.map(([label, value]) => <div className="profile-field" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>}
-          {activeTab === 'Role & permissions' && <div className="profile-tab-content"><h3>{currentUser.role === 'SUPER_ADMIN' ? 'Super Admin' : currentUser.position}</h3><p>{currentUser.email} · {currentUser.department} · Clearance level {currentUser.clearanceLevel}</p><ul>{(currentUser.role === 'SUPER_ADMIN' ? ['Create, activate, and disable administrator accounts', 'Access system settings and security controls', 'Register and manage campus assets', 'Update personal profile and sign-in credentials'] : currentUser.role === 'ADMIN' ? ['Register and manage campus assets', 'Review asset verification history', 'Update personal profile and sign-in credentials'] : ['Verify registered campus assets', 'Review asset verification history', 'Record approved asset exits']).map((permission) => <li key={permission}><Check size={15} />{permission}</li>)}</ul>{currentUser.role === 'SUPER_ADMIN' && <button type="button" className="soc-btn soc-btn-primary" onClick={() => navigate('/settings/users')}>Open User Management</button>}</div>}
+          {activeTab === 'Role & permissions' && <div className="profile-tab-content"><h3>{currentUser.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Administrator'}</h3><p>{currentUser.email}{currentUser.department ? ` · ${currentUser.department}` : ''} · Clearance level {currentUser.clearanceLevel}</p><ul>{(currentUser.role === 'SUPER_ADMIN' ? ['Create, activate, and disable administrator accounts', 'Access system settings and security controls', 'Register and manage campus assets and owners', 'Verify registered campus assets and review history', 'View and export campus reports', 'Update personal profile and sign-in credentials'] : ['Register and manage campus assets and owners', 'Verify registered campus assets at checkpoints', 'Review asset verification history and issue exit passes', 'View and export campus reports', 'Update personal profile and sign-in credentials']).map((permission) => <li key={permission}><Check size={15} />{permission}</li>)}</ul>{currentUser.role === 'SUPER_ADMIN' && <button type="button" className="soc-btn soc-btn-primary" onClick={() => navigate('/settings/users')}>Open User Management</button>}</div>}
           {activeTab === 'Security' && <div className="profile-tab-content"><h3>Account security</h3><p>Manage your sign-in credentials and account access.</p><button className="soc-btn soc-btn-secondary" onClick={() => navigate('/settings/security')}><KeyRound size={16} />Open password settings</button></div>}
           {activeTab === 'Settings' && <div className="profile-tab-content"><h3>Profile preferences</h3><p>Update notifications, appearance and account preferences.</p><button className="soc-btn soc-btn-secondary" onClick={() => navigate('/settings')}><ArrowRight size={16} />Open settings</button></div>}
         </section>
 
         <section className="soc-card profile-photo-card">
           <div className="section-heading"><div><h2><UserRound size={19} />Profile picture</h2></div></div>
-          <div className="profile-photo-row"><button type="button" className="profile-avatar-small" onClick={() => avatarInput.current?.click()}>{avatarFile ? <img src={URL.createObjectURL(avatarFile)} alt="Profile preview" /> : currentUser.avatarUrl ? <AuthenticatedImage src={currentUser.avatarUrl} alt="Profile" /> : <>{currentUser.firstName[0]}{currentUser.lastName[0]}</>}</button><div><p>Your profile helps colleagues recognize your campus account.</p><div className="profile-hero-actions"><button type="button" className="soc-btn soc-btn-primary" onClick={() => avatarInput.current?.click()}>Choose picture</button>{avatarFile && <button type="button" className="soc-btn soc-btn-secondary" onClick={() => void saveAvatar()}>Save picture</button>}</div></div></div>
+          <div className="profile-photo-row"><button type="button" className="profile-avatar-small" onClick={() => avatarInput.current?.click()}>{avatarPreviewUrl ? <img src={avatarPreviewUrl} alt="Profile preview" /> : currentUser.avatarUrl ? <AuthenticatedImage src={currentUser.avatarUrl} alt="Profile" /> : <>{currentUser.firstName[0]}{currentUser.lastName[0]}</>}</button><div><p>Your profile helps colleagues recognize your campus account.</p><div className="profile-hero-actions"><button type="button" className="soc-btn soc-btn-primary" onClick={() => avatarInput.current?.click()}>Choose picture</button>{avatarFile && <button type="button" className="soc-btn soc-btn-secondary" onClick={() => void saveAvatar()}>Save picture</button>}</div></div></div>
         </section>
 
         <section className="soc-card profile-activity-card">

@@ -7,7 +7,7 @@ export const DEFAULT_OFFICER: OfficerProfile = {
   lastName: '',
   username: '',
   email: '',
-  role: 'SECURITY',
+  role: 'ADMIN',
   phone: '',
   department: '',
   position: '',

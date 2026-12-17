@@ -11,6 +11,7 @@ import { OwnerDetailPage } from '../pages/owners/OwnerDetailPage';
 import { VerificationTerminalPage } from '../pages/verification/VerificationTerminalPage';
 import { VerificationHistoryPage } from '../pages/verification/VerificationHistoryPage';
 import { ReportsPage } from '../pages/reports/ReportsPage';
+import { IncidentCenterPage } from '../pages/incidents/IncidentCenterPage';
 import { ProfilePage } from '../pages/profile/ProfilePage';
 import { SettingsPage } from '../pages/settings/SettingsPage';
 import { useSecurity } from '../context/SecurityContext';
@@ -56,8 +57,9 @@ export const AppRoutes: React.FC = () => {
         <Route path="/verification" element={<VerificationTerminalPage />} />
         <Route path="/verification/history" element={<VerificationHistoryPage />} />
 
-        {/* Reports */}
+        {/* Reports & Incidents */}
         <Route path="/reports" element={<ReportsPage />} />
+        <Route path="/incidents" element={<IncidentCenterPage />} />
 
         {/* Profile & Settings */}
         <Route path="/profile" element={<ProfilePage />} />

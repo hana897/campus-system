@@ -17,12 +17,21 @@ export const AssetDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useSecurity();
   const [asset, setAsset] = useState<Asset | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState('');
 
   useEffect(() => {
-    if (id) {
-      assetService.getById(id).then(setAsset);
+    if (!id) {
+      setLoading(false);
+      return;
     }
+    setLoading(true);
+    setLoadError('');
+    assetService.getById(id)
+      .then((found) => setAsset(found))
+      .catch((error: { message?: string }) => setLoadError(error.message || 'Unable to load asset details.'))
+      .finally(() => setLoading(false));
   }, [id]);
 
   useEffect(() => {
@@ -43,10 +52,26 @@ export const AssetDetailPage: React.FC = () => {
     });
   }, [asset, showToast]);
 
-  if (!asset) {
+  if (loading) {
     return (
       <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
         Loading asset intelligence profile...
+      </div>
+    );
+  }
+
+  if (!asset) {
+    return (
+      <div className="soc-card" style={{ maxWidth: '520px', margin: '3rem auto', textAlign: 'center', padding: '2rem' }}>
+        <h2 style={{ fontSize: '1.2rem', fontWeight: 700, marginBottom: '0.5rem' }}>
+          {loadError ? 'Could not load asset' : 'Asset not found'}
+        </h2>
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '1.25rem' }}>
+          {loadError || `No registered asset matches "${id}".`}
+        </p>
+        <button type="button" onClick={() => navigate('/assets')} className="soc-btn soc-btn-primary">
+          <ArrowLeft size={16} /> Back to Asset Registry
+        </button>
       </div>
     );
   }
